@@ -1,4 +1,4 @@
-import { createMemo, For, Match, Switch } from "solid-js"
+import { createMemo, For, Match, Switch, createResource, Show } from "solid-js"
 import { Button } from "@opencode-ai/ui/button"
 import { Logo } from "@opencode-ai/ui/logo"
 import { useLayout } from "@/context/layout"
@@ -13,6 +13,7 @@ import { DialogSelectServer } from "@/components/dialog-select-server"
 import { useServer } from "@/context/server"
 import { useGlobalSync } from "@/context/global-sync"
 import { useLanguage } from "@/context/language"
+import { useGlobalSDK } from "@/context/global-sdk"
 
 export default function Home() {
   const sync = useGlobalSync()
@@ -22,6 +23,7 @@ export default function Home() {
   const navigate = useNavigate()
   const server = useServer()
   const language = useLanguage()
+  const sdk = useGlobalSDK()
   const homedir = createMemo(() => sync.data.path.home)
   const recent = createMemo(() => {
     return sync.data.project
@@ -29,6 +31,20 @@ export default function Home() {
       .sort((a, b) => (b.time.updated ?? b.time.created) - (a.time.updated ?? a.time.created))
       .slice(0, 5)
   })
+
+
+  const isDesktop = platform.platform === "desktop" || (typeof window !== "undefined" && "__opencode_e2e" in window)
+  const [recentSessions] = createResource(
+    () => (isDesktop && sync.ready ? sdk : false),
+    async (sdk) => {
+      try {
+        const res = await sdk.client.experimental.session.list({ roots: true, limit: 5 })
+        return res.data || []
+      } catch (e) {
+        return []
+      }
+    }
+  )
 
   const serverDotClass = createMemo(() => {
     const healthy = server.healthy()
@@ -41,6 +57,11 @@ export default function Home() {
     layout.projects.open(directory)
     server.projects.touch(directory)
     navigate(`/${base64Encode(directory)}`)
+  }
+  function openSession(directory: string, sessionId: string) {
+    layout.projects.open(directory)
+    server.projects.touch(directory)
+    navigate(`/${base64Encode(directory)}/session/${sessionId}`)
   }
 
   async function chooseProject() {
@@ -86,31 +107,55 @@ export default function Home() {
         {server.name}
       </Button>
       <Switch>
-        <Match when={sync.data.project.length > 0}>
+        <Match when={sync.data.project.length > 0 || (recentSessions() && recentSessions()!.length > 0)}>
           <div class="mt-20 w-full flex flex-col gap-4">
-            <div class="flex gap-2 items-center justify-between pl-3">
-              <div class="text-14-medium text-text-strong">{language.t("home.recentProjects")}</div>
-              <Button icon="folder-add-left" size="normal" class="pl-2 pr-3" onClick={chooseProject}>
-                {language.t("command.project.open")}
-              </Button>
-            </div>
-            <ul class="flex flex-col gap-2">
-              <For each={recent()}>
-                {(project) => (
-                  <Button
-                    size="large"
-                    variant="ghost"
-                    class="text-14-mono text-left justify-between px-3"
-                    onClick={() => openProject(project.worktree)}
-                  >
-                    {project.worktree.replace(homedir(), "~")}
-                    <div class="text-14-regular text-text-weak">
-                      {DateTime.fromMillis(project.time.updated ?? project.time.created).toRelative()}
-                    </div>
-                  </Button>
-                )}
-              </For>
-            </ul>
+            <Show when={recentSessions() && recentSessions()!.length > 0}>
+              <div class="flex gap-2 items-center justify-between pl-3">
+                <div class="text-14-medium text-text-strong">{language.t("sidebar.project.recentSessions")}</div>
+              </div>
+              <ul class="flex flex-col gap-2">
+                <For each={recentSessions()}>
+                  {(session) => (
+                    <Button
+                      size="large"
+                      variant="ghost"
+                      class="text-14-mono text-left justify-between px-3"
+                      onClick={() => openSession(session.directory, session.id)}
+                    >
+                      <div class="truncate max-w-[80%]">{session.title || "Session"}</div>
+                      <div class="text-14-regular text-text-weak whitespace-nowrap ml-4">
+                        {DateTime.fromMillis(session.time.updated ?? session.time.created).toRelative()}
+                      </div>
+                    </Button>
+                  )}
+                </For>
+              </ul>
+            </Show>
+            <Show when={sync.data.project.length > 0}>
+              <div class="flex gap-2 items-center justify-between pl-3">
+                <div class="text-14-medium text-text-strong">{language.t("home.recentProjects")}</div>
+                <Button icon="folder-add-left" size="normal" class="pl-2 pr-3" onClick={chooseProject}>
+                  {language.t("command.project.open")}
+                </Button>
+              </div>
+              <ul class="flex flex-col gap-2">
+                <For each={recent()}>
+                  {(project) => (
+                    <Button
+                      size="large"
+                      variant="ghost"
+                      class="text-14-mono text-left justify-between px-3"
+                      onClick={() => openProject(project.worktree)}
+                    >
+                      {project.worktree.replace(homedir(), "~")}
+                      <div class="text-14-regular text-text-weak">
+                        {DateTime.fromMillis(project.time.updated ?? project.time.created).toRelative()}
+                      </div>
+                    </Button>
+                  )}
+                </For>
+              </ul>
+            </Show>
           </div>
         </Match>
         <Match when={!sync.ready}>

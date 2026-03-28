@@ -26,6 +26,7 @@ import { DropdownMenu } from "@opencode-ai/ui/dropdown-menu"
 import { Dialog } from "@opencode-ai/ui/dialog"
 import { getFilename } from "@opencode-ai/util/path"
 import { Session, type Message } from "@opencode-ai/sdk/v2/client"
+import { Spinner } from "@opencode-ai/ui/spinner"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
 import { createStore, produce, reconcile } from "solid-js/store"
@@ -2050,6 +2051,7 @@ export default function Layout(props: ParentProps) {
     const hover = createMemo(() => !panelProps.mobile && panelProps.merged === false && !layout.sidebar.opened())
     const popover = createMemo(() => !!panelProps.mobile || panelProps.merged === false || layout.sidebar.opened())
     const empty = createMemo(() => !params.dir && layout.projects.list().length === 0)
+    const booting = createMemo(() => !!currentDir() && !project() && globalSync.ready)
     const projectName = createMemo(() => {
       const item = project()
       if (!item) return ""
@@ -2105,24 +2107,37 @@ export default function Layout(props: ParentProps) {
         <Show
           when={project()}
           fallback={
-            <Show when={empty()}>
-              <div class="flex-1 min-h-0 -mt-4 flex items-center justify-center px-6 pb-64 text-center">
-                <div class="mt-8 flex max-w-60 flex-col items-center gap-6 text-center">
-                  <div class="flex flex-col gap-3">
-                    <div class="text-14-medium text-text-strong">{language.t("sidebar.empty.title")}</div>
-                    <div class="text-14-regular text-text-base" style={{ "line-height": "var(--line-height-normal)" }}>
-                      {language.t("sidebar.empty.description")}
+            <Show
+              when={booting()}
+              fallback={
+                <Show when={empty()}>
+                  <div class="flex-1 min-h-0 -mt-4 flex items-center justify-center px-6 pb-64 text-center">
+                    <div class="mt-8 flex max-w-60 flex-col items-center gap-6 text-center">
+                      <div class="flex flex-col gap-3">
+                        <div class="text-14-medium text-text-strong">{language.t("sidebar.empty.title")}</div>
+                        <div class="text-14-regular text-text-base" style={{ "line-height": "var(--line-height-normal)" }}>
+                          {language.t("sidebar.empty.description")}
+                        </div>
+                      </div>
+                      <Button size="large" icon="folder-add-left" onClick={chooseProject}>
+                        {language.t("command.project.open")}
+                      </Button>
                     </div>
                   </div>
-                  <Button size="large" icon="folder-add-left" onClick={chooseProject}>
-                    {language.t("command.project.open")}
-                  </Button>
+                </Show>
+              }
+            >
+              <div class="flex-1 min-h-0 -mt-4 flex items-center justify-center px-6 pb-64 text-center">
+                <div class="mt-8 flex max-w-60 flex-col items-center gap-4 text-center text-text-weak">
+                  <Spinner class="size-5" />
+                  <div class="text-14-regular">Loading…</div>
                 </div>
               </div>
             </Show>
           }
         >
-          <>
+          {(item) => (
+            <>
             <div class="shrink-0 pl-1 py-1">
               <div class="group/project flex items-start justify-between gap-2 py-2 pl-2 pr-0">
                 <div class="flex flex-col min-w-0">
@@ -2245,13 +2260,7 @@ export default function Layout(props: ParentProps) {
                       </Button>
                     </div>
                     <div class="flex-1 min-h-0">
-                      <LocalWorkspace
-                        ctx={workspaceSidebarCtx}
-                        project={project()!}
-                        sortNow={sortNow}
-                        mobile={panelProps.mobile}
-                        popover={popover()}
-                      />
+                      <LocalWorkspace ctx={workspaceSidebarCtx} project={item()} sortNow={sortNow} mobile={panelProps.mobile} popover={popover()} />
                     </div>
                   </>
                 }
@@ -2289,14 +2298,7 @@ export default function Layout(props: ParentProps) {
                         <SortableProvider ids={workspaces()}>
                           <For each={workspaces()}>
                             {(directory) => (
-                              <SortableWorkspace
-                                ctx={workspaceSidebarCtx}
-                                directory={directory}
-                                project={project()!}
-                                sortNow={sortNow}
-                                mobile={panelProps.mobile}
-                                popover={popover()}
-                              />
+                              <SortableWorkspace ctx={workspaceSidebarCtx} directory={directory} project={item()} sortNow={sortNow} mobile={panelProps.mobile} popover={popover()} />
                             )}
                           </For>
                         </SortableProvider>
@@ -2313,7 +2315,8 @@ export default function Layout(props: ParentProps) {
                 </>
               </Show>
             </div>
-          </>
+            </>
+          )}
         </Show>
 
         <div
