@@ -510,7 +510,8 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           return runInflight(inflightDiff, key, () =>
             retry(() => client.session.diff({ sessionID })).then((diff) => {
               if (!tracked(directory, sessionID)) return
-              setStore("session_diff", sessionID, reconcile(diff.data ?? [], { key: "file" }))
+              const list = Array.isArray(diff.data) ? diff.data : []
+              setStore("session_diff", sessionID, reconcile(list, { key: "file" }))
             }),
           )
         },

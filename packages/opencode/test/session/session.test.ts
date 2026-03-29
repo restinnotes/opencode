@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test"
 import path from "path"
 import { Session } from "../../src/session"
+import { SessionSummary } from "../../src/session/summary"
 import { Bus } from "../../src/bus"
 import { Log } from "../../src/util/log"
 import { Instance } from "../../src/project/instance"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID } from "../../src/session/schema"
+import { Storage } from "../../src/storage/storage"
+import { tmpdir } from "../fixture/fixture"
 
 const projectRoot = path.join(__dirname, "../..")
 Log.init({ print: false })
@@ -139,4 +142,24 @@ describe("step-finish token propagation via Bus event", () => {
     },
     { timeout: 30000 },
   )
+})
+
+describe("SessionSummary.diff", () => {
+  test("ignores invalid stored diff shapes", async () => {
+    await using tmp = await tmpdir({ git: true })
+
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const session = await Session.create({})
+        await Storage.write(["session_diff", session.id], { broken: true })
+
+        await expect(
+          SessionSummary.diff({
+            sessionID: session.id,
+          }),
+        ).resolves.toEqual([])
+      },
+    })
+  })
 })

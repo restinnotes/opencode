@@ -12,6 +12,20 @@ import { Bus } from "@/bus"
 import { NotFoundError } from "@/storage/db"
 
 export namespace SessionSummary {
+  function isDiff(value: unknown): value is Snapshot.FileDiff {
+    if (!value || typeof value !== "object") return false
+    const item = value as Record<string, unknown>
+    if (typeof item.file !== "string") return false
+    if (typeof item.additions !== "number") return false
+    if (typeof item.deletions !== "number") return false
+    if (item.before !== undefined && typeof item.before !== "string") return false
+    if (item.after !== undefined && typeof item.after !== "string") return false
+    if (item.status !== undefined && item.status !== "added" && item.status !== "deleted" && item.status !== "modified") {
+      return false
+    }
+    return true
+  }
+
   function unquoteGitPath(input: string) {
     if (!input.startsWith('"')) return input
     if (!input.endsWith('"')) return input
@@ -126,7 +140,8 @@ export namespace SessionSummary {
       messageID: MessageID.zod.optional(),
     }),
     async (input) => {
-      const diffs = await Storage.read<Snapshot.FileDiff[]>(["session_diff", input.sessionID]).catch(() => [])
+      const saved = await Storage.read<unknown>(["session_diff", input.sessionID]).catch(() => [])
+      const diffs = Array.isArray(saved) ? saved.filter(isDiff) : []
       const next = diffs.map((item) => {
         const file = unquoteGitPath(item.file)
         if (file === item.file) return item
