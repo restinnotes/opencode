@@ -1442,6 +1442,46 @@ export namespace Provider {
     return undefined
   }
 
+  const freePriority = [
+    "gpt-5-nano",
+    "big-pickle",
+    "mimo-v2-flash-free",
+    "mimo-v2-omni-free",
+    "mimo-v2-pro-free",
+    "minimax-m2.1-free",
+    "minimax-m2.5-free",
+    "nemotron-3-super-free",
+    "kimi-k2.5-free",
+    "glm-5-free",
+    "glm-4.7-free",
+  ]
+
+  function isFree(model: Model) {
+    return model.cost?.input === 0 && model.cost?.output === 0
+  }
+
+  export async function getFreeFallbacks(model: Model, seen: string[] = []) {
+    if (model.providerID !== ProviderID.opencode) return []
+    if (!isFree(model)) return []
+
+    const provider = await state().then((x) => x.providers[model.providerID])
+    if (!provider) return []
+
+    const exclude = new Set([`${model.providerID}/${model.id}`, ...seen])
+    const free = Object.values(provider.models).filter((item) => isFree(item))
+    const ordered = sortBy(
+      free,
+      [(item) => {
+        const index = freePriority.findIndex((id) => item.id === id)
+        return index === -1 ? Number.MAX_SAFE_INTEGER : index
+      }, "asc"],
+      [(item) => (item.id === model.id ? 1 : 0), "asc"],
+      [(item) => item.id, "desc"],
+    )
+
+    return ordered.filter((item) => !exclude.has(`${item.providerID}/${item.id}`))
+  }
+
   const priority = ["gpt-5", "claude-sonnet-4", "big-pickle", "gemini-3-pro"]
   export function sort<T extends { id: string }>(models: T[]) {
     return sortBy(

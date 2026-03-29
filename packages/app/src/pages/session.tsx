@@ -3,6 +3,7 @@ import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { useMutation } from "@tanstack/solid-query"
 import {
   batch,
+  For,
   onCleanup,
   Show,
   Match,
@@ -602,7 +603,7 @@ export default function Page() {
       .diff({ mode })
       .then((result) => {
         if (vcsRun.get(mode) !== run) return
-        setVcs("diff", mode, result.data ?? [])
+        setVcs("diff", mode, Array.isArray(result.data) ? result.data : [])
         setVcs("ready", mode, true)
       })
       .catch((error) => {
@@ -662,14 +663,14 @@ export default function Page() {
     if (store.changes === "git" || store.changes === "branch") return store.changes
   })
   const reviewDiffs = createMemo(() => {
-    if (store.changes === "git") return vcs.diff.git
-    if (store.changes === "branch") return vcs.diff.branch
+    if (store.changes === "git") return Array.isArray(vcs.diff.git) ? vcs.diff.git : []
+    if (store.changes === "branch") return Array.isArray(vcs.diff.branch) ? vcs.diff.branch : []
     if (store.changes === "session") return diffs()
     return turnDiffs()
   })
   const reviewCount = createMemo(() => {
-    if (store.changes === "git") return vcs.diff.git.length
-    if (store.changes === "branch") return vcs.diff.branch.length
+    if (store.changes === "git") return Array.isArray(vcs.diff.git) ? vcs.diff.git.length : 0
+    if (store.changes === "branch") return Array.isArray(vcs.diff.branch) ? vcs.diff.branch.length : 0
     if (store.changes === "session") return sessionCount()
     return turnDiffs().length
   })
@@ -702,14 +703,13 @@ export default function Page() {
     const box = root.getBoundingClientRect()
     const line = box.top + 100
     const list = [...root.querySelectorAll<HTMLElement>("[data-message-id]")]
-      .map((el) => {
+      .flatMap((el) => {
         const id = el.dataset.messageId
-        if (!id) return
+        if (!id) return []
 
         const rect = el.getBoundingClientRect()
-        return { id, top: rect.top, bottom: rect.bottom }
+        return [{ id, top: rect.top, bottom: rect.bottom }]
       })
-      .filter((item): item is { id: string; top: number; bottom: number } => !!item)
 
     const shown = list.filter((item) => item.bottom > box.top && item.top < box.bottom)
     const hit = shown.find((item) => item.top <= line && item.bottom >= line)
@@ -1788,6 +1788,27 @@ export default function Page() {
       .map((item) => ({ id: item.id, text: line(item.id) }))
   })
 
+  const dots = createMemo(() => {
+    const list = visibleUserMessages()
+    if (list.length === 0) return []
+
+    const cap = 72
+    const step = Math.ceil(list.length / cap)
+
+    return list.flatMap((msg, i) => {
+      if (i % step !== 0 && i !== list.length - 1) return []
+      const text = line(msg.id)
+      const top = list.length === 1 ? 50 : (i / (list.length - 1)) * 100
+      return [
+        {
+          id: msg.id,
+          top,
+          text,
+        },
+      ]
+    })
+  })
+
   const actions = { fork, revert }
 
   createEffect(() => {
@@ -1847,6 +1868,13 @@ export default function Page() {
     scheduleScrollState,
     consumePendingMessage: layout.pendingMessage.consume,
   })
+
+  const jump = (id: string) => {
+    const msg = visibleUserMessages().find((x) => x.id === id)
+    if (!msg) return
+    autoScroll.pause()
+    scrollToMessage(msg, "smooth")
+  }
 
   onMount(() => {
     document.addEventListener("keydown", handleKeyDown)
@@ -1954,6 +1982,32 @@ export default function Page() {
               </Match>
             </Switch>
           </div>
+
+          <Show when={isDesktop() && desktopReviewOpen() && dots().length > 0}>
+            <div class="pointer-events-none absolute right-0 top-16 bottom-30 z-35 flex items-center pr-1">
+              <div class="relative h-full w-5">
+                <For each={dots()}>
+                  {(dot) => (
+                    <div class="group absolute right-0 -translate-y-1/2" style={{ top: `${dot.top}%` }}>
+                      <button
+                        type="button"
+                        class="pointer-events-auto size-2.5 rounded-full border border-border-base bg-surface-base transition-all duration-150 hover:scale-110"
+                        classList={{
+                          "bg-accent border-accent": store.messageId === dot.id,
+                        }}
+                        onClick={() => jump(dot.id)}
+                        title={dot.text}
+                        aria-label={dot.text}
+                      />
+                      <div class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 translate-x-1 rounded-md border border-border-base bg-background-base px-2 py-1 text-11-regular text-text-weak opacity-0 shadow-md transition-all duration-150 group-hover:translate-x-0 group-hover:opacity-100 max-w-88 whitespace-nowrap overflow-hidden text-ellipsis">
+                        {dot.text}
+                      </div>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
 
           <SessionComposerRegion
             state={composer}

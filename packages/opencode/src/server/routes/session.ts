@@ -272,7 +272,7 @@ export const SessionRoutes = lazy(() =>
           title: z.string().optional(),
           time: z
             .object({
-              archived: z.number().optional(),
+              archived: z.number().nullable().optional(),
             })
             .optional(),
         }),
@@ -284,7 +284,7 @@ export const SessionRoutes = lazy(() =>
         if (updates.title !== undefined) {
           await Session.setTitle({ sessionID, title: updates.title })
         }
-        if (updates.time?.archived !== undefined) {
+        if (updates.time && "archived" in updates.time) {
           await Session.setArchived({ sessionID, time: updates.time.archived })
         }
 

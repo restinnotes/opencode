@@ -250,6 +250,65 @@ test("custom provider with npm package", async () => {
   })
 })
 
+test("opencode free models return ordered fallback candidates", async () => {
+  await using tmp = await tmpdir({
+    init: async (dir) => {
+      await Bun.write(
+        path.join(dir, "opencode.json"),
+        JSON.stringify({
+          $schema: "https://opencode.ai/config.json",
+          enabled_providers: ["opencode"],
+          provider: {
+            opencode: {
+              options: {
+                apiKey: "test-key",
+              },
+              whitelist: ["gpt-5-nano", "big-pickle", "mimo-v2-flash-free"],
+            },
+          },
+        }),
+      )
+    },
+  })
+
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      const model = await Provider.getModel(ProviderID.opencode, ModelID.make("gpt-5-nano"))
+      const fallbacks = await Provider.getFreeFallbacks(model)
+      expect(fallbacks.map((item) => String(item.id))).toContain("big-pickle")
+      expect(String(fallbacks[0]?.id)).toBe("big-pickle")
+      expect(fallbacks.map((item) => String(item.id))).not.toContain("gpt-5-nano")
+    },
+  })
+}, 15000)
+
+test("non-opencode models do not return free fallback candidates", async () => {
+  await using tmp = await tmpdir({
+    init: async (dir) => {
+      await Bun.write(
+        path.join(dir, "opencode.json"),
+        JSON.stringify({
+          $schema: "https://opencode.ai/config.json",
+          enabled_providers: ["anthropic"],
+        }),
+      )
+    },
+  })
+
+  await Instance.provide({
+    directory: tmp.path,
+    init: async () => {
+      Env.set("ANTHROPIC_API_KEY", "test-api-key")
+    },
+    fn: async () => {
+      const model = await Provider.getModel(ProviderID.anthropic, ModelID.make("claude-sonnet-4-20250514"))
+      const fallbacks = await Provider.getFreeFallbacks(model)
+      expect(fallbacks).toEqual([])
+    },
+  })
+})
+
 test("env variable takes precedence, config merges options", async () => {
   await using tmp = await tmpdir({
     init: async (dir) => {

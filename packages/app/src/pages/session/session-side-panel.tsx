@@ -60,31 +60,7 @@ export function SessionSidePanel(props: {
   const treeWidth = createMemo(() => (fileOpen() ? `${layout.fileTree.width()}px` : "0px"))
 
   const normalize = (p: string) => p.replaceAll("\\\\", "/").replace(/\/+$/, "")
-  const diffs = createMemo(() => {
-    const items = props.diffs()
-    if (!Array.isArray(items)) return []
-    return items.filter((d) => d.file)
-  })
-
-  const diffFiles = createMemo(() => diffs().map((d) => normalize(d.file)))
-  const waterfall = createMemo(() => {
-    return diffs().map((diff, i) => {
-      const path = normalize(diff.file)
-      const ext = path.includes(".") ? path.split(".").at(-1) : undefined
-      const parts = path.split("/").filter(Boolean)
-      const dir = parts.slice(0, -1).join("/")
-      const level = parts.length
-      const size = (path.length + i * 7) % 3
-      return {
-        path,
-        ext,
-        dir,
-        level,
-        size,
-        status: diff.status,
-      }
-    })
-  })
+  const diffFiles = createMemo(() => props.diffs().map((d) => d.file))
   const kinds = createMemo(() => {
     const merge = (a: "add" | "del" | "mix" | undefined, b: "add" | "del" | "mix") => {
       if (!a) return b
@@ -93,7 +69,7 @@ export function SessionSidePanel(props: {
     }
 
     const out = new Map<string, "add" | "del" | "mix">()
-    for (const diff of diffs()) {
+    for (const diff of props.diffs()) {
       const file = normalize(diff.file)
       const kind = diff.status === "added" ? "add" : diff.status === "deleted" ? "del" : "mix"
 
@@ -409,56 +385,15 @@ export function SessionSidePanel(props: {
                           </div>
                         }
                       >
-                        <div class="h-full overflow-y-auto pb-4 pt-3" data-scrollable>
-                          <div class="columns-2 gap-3 [column-fill:_balance]">
-                            <For each={waterfall()}>
-                              {(item) => (
-                                <button
-                                  type="button"
-                                  class="mb-3 w-full break-inside-avoid rounded-lg border px-3 py-2 text-left transition-colors"
-                                  classList={{
-                                    "border-border-base bg-background-base hover:bg-background-strong":
-                                      props.activeDiff !== item.path,
-                                    "border-accent bg-background-strong": props.activeDiff === item.path,
-                                  }}
-                                  onClick={() => props.focusReviewDiff(item.path)}
-                                  title={item.path}
-                                >
-                                  <div class="flex items-center justify-between gap-2">
-                                    <div class="truncate text-11-regular text-text-weak">{item.ext ? item.ext.toUpperCase() : "FILE"}</div>
-                                    <div
-                                      class="shrink-0 rounded-full px-1.5 py-0.5 text-10-medium uppercase"
-                                      classList={{
-                                        "bg-info/15 text-info": item.status === "added",
-                                        "bg-error/15 text-error": item.status === "deleted",
-                                        "bg-warning/15 text-warning": item.status !== "added" && item.status !== "deleted",
-                                      }}
-                                    >
-                                      {item.status}
-                                    </div>
-                                  </div>
-                                  <div class="mt-2 break-all text-12-medium text-text-strong">{item.path}</div>
-                                  <Show when={item.dir}>
-                                    <div class="mt-2 line-clamp-2 break-all text-11-regular text-text-weak">{item.dir}</div>
-                                  </Show>
-                                  <div class="mt-2 flex items-center gap-2 text-10-regular text-text-weaker">
-                                    <div class="rounded bg-surface-base px-1.5 py-0.5">L{item.level}</div>
-                                    <div class="truncate">{item.ext ?? language.t("common.unknown")}</div>
-                                  </div>
-                                  <div
-                                    class="mt-2 rounded bg-surface-base"
-                                    classList={{
-                                      "h-5": item.size === 0,
-                                      "h-9": item.size === 1,
-                                      "h-14": item.size === 2,
-                                    }}
-                                    aria-hidden
-                                  />
-                                </button>
-                              )}
-                            </For>
-                          </div>
-                        </div>
+                        <FileTree
+                          path=""
+                          class="pt-3"
+                          allowed={diffFiles()}
+                          kinds={kinds()}
+                          draggable={false}
+                          active={props.activeDiff}
+                          onFileClick={(node) => props.focusReviewDiff(node.path)}
+                        />
                       </Show>
                     </Match>
                     <Match when={true}>{empty(props.empty())}</Match>

@@ -11,6 +11,7 @@ import {
   Show,
   untrack,
   type Accessor,
+  type JSX,
 } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
 import { useLayout, LocalProject } from "@/context/layout"
@@ -86,6 +87,8 @@ import {
   type WorkspaceSidebarContext,
 } from "./layout/sidebar-workspace"
 import { ProjectDragOverlay, SortableProject, type ProjectSidebarContext } from "./layout/sidebar-project"
+import { RecentPanel, RecentTile } from "./layout/sidebar-recent"
+import { ArchivedPanel, ArchivedTile } from "./layout/sidebar-archived"
 import { SidebarContent } from "./layout/sidebar-shell"
 
 export default function Layout(props: ParentProps) {
@@ -152,6 +155,7 @@ export default function Layout(props: ParentProps) {
     busyWorkspaces: {} as Record<string, boolean>,
     hoverSession: undefined as string | undefined,
     hoverProject: undefined as string | undefined,
+    panel: "project" as "project" | "recent" | "archived",
     scrollSessionKey: undefined as string | undefined,
     nav: undefined as HTMLElement | undefined,
     sortNow: Date.now(),
@@ -322,6 +326,9 @@ export default function Layout(props: ParentProps) {
     if (layout.sidebar.opened()) return
     reset()
   }
+
+  const recentSelected = createMemo(() => layout.sidebar.opened() && state.panel === "recent")
+  const archivedSelected = createMemo(() => layout.sidebar.opened() && state.panel === "archived")
 
   const navigateWithSidebarReset = (href: string) => {
     clearSidebarHoverState()
@@ -996,28 +1003,109 @@ export default function Layout(props: ParentProps) {
   }
 
   async function archiveSession(session: Session) {
+    const isArchived = !!session.time?.archived
     const [store, setStore] = globalSync.child(session.directory)
     const sessions = store.session ?? []
     const index = sessions.findIndex((s) => s.id === session.id)
     const nextSession = sessions[index + 1] ?? sessions[index - 1]
-
-    await globalSDK.client.session.update({
-      directory: session.directory,
-      sessionID: session.id,
-      time: { archived: Date.now() },
-    })
-    setStore(
-      produce((draft) => {
-        const match = Binary.search(draft.session, session.id, (s) => s.id)
-        if (match.found) draft.session.splice(match.index, 1)
-      }),
-    )
-    if (session.id === params.id) {
-      if (nextSession) {
-        navigate(`/${params.dir}/session/${nextSession.id}`)
-      } else {
-        navigate(`/${params.dir}/session`)
+    const debug = (title: string, description: string) => showToast({ title: `[debug] ${title}`, description })
+    const start = Date.now()
+    const fmt = (err: unknown) => {
+      if (err instanceof Error) return err.message
+      if (!err || typeof err !== "object") return String(err)
+      if ("error" in err && err.error) return fmt(err.error)
+      if ("body" in err && err.body) return fmt(err.body)
+      try {
+        return JSON.stringify(err)
+      } catch {
+        return String(err)
       }
+    }
+
+    if (isArchived) {
+      debug("restore start", `session=${session.id} route=${params.id ?? "-"} panel=${state.panel}`)
+    }
+
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    const result = await Promise.race([
+      globalSDK.client.session
+        .update({
+          directory: session.directory,
+          sessionID: session.id,
+          time: { archived: isArchived ? null : Date.now() },
+        })
+        .then((result) => ({ ok: true as const, result }))
+        .catch((err) => ({ ok: false as const, err })),
+      new Promise<{ ok: false; err: string }>((resolve) => {
+        timeout = setTimeout(() => {
+          resolve({ ok: false, err: "timeout" })
+        }, 3000)
+      }),
+    ])
+    if (timeout) clearTimeout(timeout)
+
+    if (!result.ok) {
+      if (isArchived) {
+        if (result.err === "timeout") {
+          debug("restore timeout", `session=${session.id} after=${Date.now() - start}ms`)
+        } else {
+          debug("restore failed", `session=${session.id} after=${Date.now() - start}ms error=${fmt(result.err)}`)
+        }
+      }
+      return false
+    }
+
+    if (isArchived) {
+      debug("restore updated", `session=${session.id} archived=null dir=${session.directory} after=${Date.now() - start}ms`)
+    }
+
+    if (isArchived) {
+      setStore(
+        produce((draft) => {
+          const match = Binary.search(draft.session, session.id, (s) => s.id)
+          const next = {
+            ...session,
+            time: {
+              created: session.time.created,
+              updated: session.time.updated,
+              compacting: session.time.compacting,
+            },
+          }
+          if (match.found) {
+            draft.session[match.index] = {
+              ...draft.session[match.index],
+              ...next,
+              time: next.time,
+            }
+            return
+          }
+          draft.session.splice(match.index, 0, next)
+        }),
+      )
+      if (session.id === params.id) {
+        setState("panel", "project")
+        debug("restore panel", `session=${session.id} switched panel to project`)
+        return true
+      }
+      debug("restore off-route", `session=${session.id} restored but route=${params.id ?? "-"}`)
+      return true
+    }
+
+    {
+      setStore(
+        produce((draft) => {
+          const match = Binary.search(draft.session, session.id, (s) => s.id)
+          if (match.found) draft.session.splice(match.index, 1)
+        }),
+      )
+      if (session.id === params.id) {
+        if (nextSession) {
+          navigate(`/${params.dir}/session/${nextSession.id}`)
+        } else {
+          navigate(`/${params.dir}/session`)
+        }
+      }
+      return true
     }
   }
 
@@ -1285,6 +1373,7 @@ export default function Layout(props: ParentProps) {
 
   async function navigateToProject(directory: string | undefined) {
     if (!directory) return
+    setState("panel", "project")
     const root = projectRoot(directory)
     server.projects.touch(root)
     const project = layout.projects.list().find((item) => item.worktree === root)
@@ -2008,6 +2097,8 @@ export default function Layout(props: ParentProps) {
   const projectSidebarCtx: ProjectSidebarContext = {
     currentDir,
     currentProject,
+    recentSelected,
+    archivedSelected,
     sidebarOpened: () => layout.sidebar.opened(),
     sidebarHovering,
     hoverProject: () => state.hoverProject,
@@ -2045,6 +2136,7 @@ export default function Layout(props: ParentProps) {
     project: Accessor<LocalProject | undefined>
     mobile?: boolean
     merged?: boolean
+    body?: JSX.Element
   }) => {
     const project = panelProps.project
     const merged = createMemo(() => panelProps.mobile || (panelProps.merged ?? layout.sidebar.opened()))
@@ -2075,7 +2167,9 @@ export default function Layout(props: ParentProps) {
     const clearNotifications = () =>
       workspaces()
         .filter((directory) => notification.project.unseenCount(directory) > 0)
-        .forEach((directory) => notification.project.markViewed(directory))
+        .forEach((directory) => {
+          notification.project.markViewed(directory)
+        })
     const workspacesEnabled = createMemo(() => {
       const item = project()
       if (!item) return false
@@ -2108,31 +2202,38 @@ export default function Layout(props: ParentProps) {
           when={project()}
           fallback={
             <Show
-              when={booting()}
+              when={panelProps.body}
               fallback={
-                <Show when={empty()}>
-                  <div class="flex-1 min-h-0 -mt-4 flex items-center justify-center px-6 pb-64 text-center">
-                    <div class="mt-8 flex max-w-60 flex-col items-center gap-6 text-center">
-                      <div class="flex flex-col gap-3">
-                        <div class="text-14-medium text-text-strong">{language.t("sidebar.empty.title")}</div>
-                        <div class="text-14-regular text-text-base" style={{ "line-height": "var(--line-height-normal)" }}>
-                          {language.t("sidebar.empty.description")}
+                <Show
+                  when={booting()}
+                  fallback={
+                    <Show when={empty()}>
+                      <div class="flex-1 min-h-0 -mt-4 flex items-center justify-center px-6 pb-64 text-center">
+                        <div class="mt-8 flex max-w-60 flex-col items-center gap-6 text-center">
+                          <div class="flex flex-col gap-3">
+                            <div class="text-14-medium text-text-strong">{language.t("sidebar.empty.title")}</div>
+                            <div class="text-14-regular text-text-base" style={{ "line-height": "var(--line-height-normal)" }}>
+                              {language.t("sidebar.empty.description")}
+                            </div>
+                          </div>
+                          <Button size="large" icon="folder-add-left" onClick={chooseProject}>
+                            {language.t("command.project.open")}
+                          </Button>
                         </div>
                       </div>
-                      <Button size="large" icon="folder-add-left" onClick={chooseProject}>
-                        {language.t("command.project.open")}
-                      </Button>
+                    </Show>
+                  }
+                >
+                  <div class="flex-1 min-h-0 -mt-4 flex items-center justify-center px-6 pb-64 text-center">
+                    <div class="mt-8 flex max-w-60 flex-col items-center gap-4 text-center text-text-weak">
+                      <Spinner class="size-5" />
+                      <div class="text-14-regular">Loading…</div>
                     </div>
                   </div>
                 </Show>
               }
             >
-              <div class="flex-1 min-h-0 -mt-4 flex items-center justify-center px-6 pb-64 text-center">
-                <div class="mt-8 flex max-w-60 flex-col items-center gap-4 text-center text-text-weak">
-                  <Spinner class="size-5" />
-                  <div class="text-14-regular">Loading…</div>
-                </div>
-              </div>
+              {panelProps.body!}
             </Show>
           }
         >
@@ -2353,6 +2454,34 @@ export default function Layout(props: ParentProps) {
 
   const projects = () => layout.projects.list()
   const projectOverlay = () => <ProjectDragOverlay projects={projects} activeProject={() => store.activeProject} />
+  const recentRail = (mobile?: boolean) => (
+    <>
+      <RecentTile
+        mobile={mobile}
+        selected={recentSelected}
+        onClick={() => {
+          if (recentSelected()) {
+            layout.sidebar.toggle()
+            return
+          }
+          setState("panel", "recent")
+          layout.sidebar.open()
+        }}
+      />
+      <ArchivedTile
+        mobile={mobile}
+        selected={archivedSelected}
+        onClick={() => {
+          if (archivedSelected()) {
+            layout.sidebar.toggle()
+            return
+          }
+          setState("panel", "archived")
+          layout.sidebar.open()
+        }}
+      />
+    </>
+  )
   const sidebarContent = (mobile?: boolean) => (
     <SidebarContent
       mobile={mobile}
@@ -2362,6 +2491,7 @@ export default function Layout(props: ParentProps) {
       renderProject={(project) => (
         <SortableProject ctx={projectSidebarCtx} project={project} sortNow={sortNow} mobile={mobile} />
       )}
+      renderRailItem={mobile ? undefined : () => recentRail(mobile)}
       handleDragStart={handleDragStart}
       handleDragEnd={handleDragEnd}
       handleDragOver={handleDragOver}
@@ -2374,9 +2504,15 @@ export default function Layout(props: ParentProps) {
       onOpenSettings={openSettings}
       helpLabel={() => language.t("sidebar.help")}
       onOpenHelp={() => platform.openLink("https://opencode.ai/desktop-feedback")}
-      renderPanel={() =>
-        mobile ? <SidebarPanel project={currentProject} mobile /> : <SidebarPanel project={currentProject} merged />
-      }
+      renderPanel={() => {
+        if (!mobile && state.panel === "recent") {
+          return <SidebarPanel project={() => undefined} merged body={<RecentPanel open={recentSelected} sessionProps={projectSidebarCtx.sessionProps} />} />
+        }
+        if (!mobile && state.panel === "archived") {
+          return <SidebarPanel project={() => undefined} merged body={<ArchivedPanel open={archivedSelected} sessionProps={projectSidebarCtx.sessionProps} />} />
+        }
+        return mobile ? <SidebarPanel project={currentProject} mobile /> : <SidebarPanel project={currentProject} merged />
+      }}
     />
   )
 
@@ -2438,12 +2574,14 @@ export default function Layout(props: ParentProps) {
             />
 
             <div class="xl:hidden">
-              <div
+              <button
+                type="button"
                 classList={{
                   "fixed inset-x-0 top-10 bottom-0 z-40 transition-opacity duration-200": true,
                   "opacity-100 pointer-events-auto": layout.mobileSidebar.opened(),
                   "opacity-0 pointer-events-none": !layout.mobileSidebar.opened(),
                 }}
+                aria-label={language.t("common.close")}
                 onClick={(e) => {
                   if (e.target === e.currentTarget) layout.mobileSidebar.hide()
                 }}
@@ -2456,7 +2594,6 @@ export default function Layout(props: ParentProps) {
                   "translate-x-0": layout.mobileSidebar.opened(),
                   "-translate-x-full": !layout.mobileSidebar.opened(),
                 }}
-                onClick={(e) => e.stopPropagation()}
               >
                 {sidebarContent(true)}
               </nav>
@@ -2485,7 +2622,7 @@ export default function Layout(props: ParentProps) {
               </main>
             </div>
 
-            <div
+            <aside
               classList={{
                 "hidden xl:flex absolute inset-y-0 left-16 z-30": true,
                 "opacity-100 translate-x-0 pointer-events-auto": state.peeked && !layout.sidebar.opened(),
@@ -2507,7 +2644,7 @@ export default function Layout(props: ParentProps) {
               <Show when={peekProject()}>
                 <SidebarPanel project={peekProject} merged={false} />
               </Show>
-            </div>
+            </aside>
 
             <div
               classList={{

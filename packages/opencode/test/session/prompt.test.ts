@@ -286,3 +286,91 @@ describe("session.agent-resolution", () => {
     })
   }, 30000)
 })
+
+describe("session.prompt opencode fallback", () => {
+  test("falls back to another free opencode model on quota exhaustion", async () => {
+    const seen: string[] = []
+    const encoder = new TextEncoder()
+    using server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as { model?: string }
+        seen.push(body.model ?? "")
+
+        if (seen.length === 1) {
+          return Response.json(
+            {
+              error: {
+                type: "FreeUsageLimitError",
+                message: "Free usage exceeded, add credits https://opencode.ai/zen",
+              },
+            },
+            { status: 429 },
+          )
+        }
+
+        const payload =
+          [
+            `data: ${JSON.stringify({ id: "chatcmpl-1", object: "chat.completion.chunk", choices: [{ delta: { role: "assistant" } }] })}`,
+            `data: ${JSON.stringify({ id: "chatcmpl-1", object: "chat.completion.chunk", choices: [{ delta: { content: "fallback ok" } }] })}`,
+            `data: ${JSON.stringify({ id: "chatcmpl-1", object: "chat.completion.chunk", choices: [{ delta: {}, finish_reason: "stop" }] })}`,
+            "data: [DONE]",
+          ].join("\n\n") + "\n\n"
+
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(encoder.encode(payload))
+              controller.close()
+            },
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "text/event-stream" },
+          },
+        )
+      },
+    })
+
+    await using tmp = await tmpdir({
+      git: true,
+      config: {
+        enabled_providers: ["opencode"],
+        agent: {
+          build: {
+            model: "opencode/gpt-5-nano",
+          },
+        },
+        provider: {
+          opencode: {
+            options: {
+              apiKey: "test-key",
+              baseURL: `${server.url.origin}/v1`,
+            },
+            whitelist: ["gpt-5-nano", "big-pickle", "mimo-v2-flash-free"],
+          },
+        },
+      },
+    })
+
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const session = await Session.create({})
+        await Session.setTitle({ sessionID: session.id, title: "fallback-test" })
+
+        const msg = await SessionPrompt.prompt({
+          sessionID: session.id,
+          agent: "build",
+          parts: [{ type: "text", text: "hello" }],
+        })
+
+        if (msg.info.role !== "assistant") throw new Error("expected assistant message")
+        expect(seen[0]).toBe("gpt-5-nano")
+        expect(seen[1]).toBe("big-pickle")
+        expect(msg.info.modelID).toBe(ModelID.make("big-pickle"))
+        expect(msg.parts.some((part) => part.type === "text" && part.text.includes("fallback ok"))).toBe(true)
+      },
+    })
+  }, 30000)
+})

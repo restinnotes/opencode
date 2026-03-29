@@ -8,7 +8,7 @@ import { Bus } from "@/bus"
 import { SessionRetry } from "./retry"
 import { SessionStatus } from "./status"
 import { Plugin } from "@/plugin"
-import type { Provider } from "@/provider/provider"
+import { Provider } from "@/provider/provider"
 import { LLM } from "./llm"
 import { Config } from "@/config/config"
 import { SessionCompaction } from "./compaction"
@@ -35,6 +35,13 @@ export namespace SessionProcessor {
     let blocked = false
     let attempt = 0
     let needsCompaction = false
+    const seen = new Set<string>([`${input.model.providerID}/${input.model.id}`])
+
+    function isQuota(error: ReturnType<typeof MessageV2.fromError>) {
+      if (!MessageV2.APIError.isInstance(error)) return false
+      if (error.data.responseBody?.includes("FreeUsageLimitError")) return true
+      return error.data.message.includes("Free usage exceeded")
+    }
 
     const result = {
       get message() {
@@ -60,7 +67,7 @@ export namespace SessionProcessor {
                   await SessionStatus.set(input.sessionID, { type: "busy" })
                   break
 
-                case "reasoning-start":
+                case "reasoning-start": {
                   if (value.id in reasoningMap) {
                     continue
                   }
@@ -78,6 +85,7 @@ export namespace SessionProcessor {
                   reasoningMap[value.id] = reasoningPart
                   await Session.updatePart(reasoningPart)
                   break
+                }
 
                 case "reasoning-delta":
                   if (value.id in reasoningMap) {
@@ -109,7 +117,7 @@ export namespace SessionProcessor {
                   }
                   break
 
-                case "tool-input-start":
+                case "tool-input-start": {
                   const part = await Session.updatePart({
                     id: toolcalls[value.id]?.id ?? PartID.ascending(),
                     messageID: input.assistantMessage.id,
@@ -125,6 +133,7 @@ export namespace SessionProcessor {
                   })
                   toolcalls[value.id] = part as MessageV2.ToolPart
                   break
+                }
 
                 case "tool-input-delta":
                   break
@@ -242,7 +251,7 @@ export namespace SessionProcessor {
                   })
                   break
 
-                case "finish-step":
+                case "finish-step": {
                   const usage = Session.getUsage({
                     model: input.model,
                     usage: value.usage,
@@ -287,6 +296,7 @@ export namespace SessionProcessor {
                     needsCompaction = true
                   }
                   break
+                }
 
                 case "text-start":
                   currentText = {
@@ -364,6 +374,36 @@ export namespace SessionProcessor {
                 error,
               })
             } else {
+              const used = await MessageV2.parts(input.assistantMessage.id)
+              const started = used.some(
+                (part) => part.type !== "step-start" && part.type !== "step-finish" && part.type !== "patch",
+              )
+              if (isQuota(error) && !started) {
+                const next = await Provider.getFreeFallbacks(input.model, Array.from(seen)).then((x) => x[0])
+                if (next) {
+                  seen.add(`${next.providerID}/${next.id}`)
+                  streamInput.model = next
+                  streamInput.user.model = {
+                    providerID: next.providerID,
+                    modelID: next.id,
+                  }
+                  input.model = next
+                  input.assistantMessage.modelID = next.id
+                  input.assistantMessage.providerID = next.providerID
+                  delete input.assistantMessage.error
+                  await Promise.all([
+                    Session.updateMessage(streamInput.user),
+                    Session.updateMessage(input.assistantMessage),
+                    SessionStatus.set(input.sessionID, {
+                      type: "retry",
+                      attempt: attempt + 1,
+                      message: `Falling back to ${next.providerID}/${next.id}`,
+                      next: Date.now(),
+                    }),
+                  ])
+                  continue
+                }
+              }
               const retry = SessionRetry.retryable(error)
               if (retry !== undefined) {
                 attempt++

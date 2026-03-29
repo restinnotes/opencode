@@ -18,6 +18,7 @@ export const SidebarContent = (props: {
   aimMove: (event: MouseEvent) => void
   projects: Accessor<LocalProject[]>
   renderProject: (project: LocalProject) => JSX.Element
+  renderRailItem?: () => JSX.Element
   handleDragStart: (event: unknown) => void
   handleDragEnd: () => void
   handleDragOver: (event: DragEvent) => void
@@ -48,7 +49,7 @@ export const SidebarContent = (props: {
 
   return (
     <div class="flex h-full w-full min-w-0 overflow-hidden">
-      <div
+      <nav
         data-component="sidebar-rail"
         class="w-16 shrink-0 bg-background-base flex flex-col items-center overflow-hidden"
         onMouseMove={props.aimMove}
@@ -66,6 +67,7 @@ export const SidebarContent = (props: {
               <SortableProvider ids={props.projects().map((p) => p.worktree)}>
                 <For each={props.projects()}>{(project) => props.renderProject(project)}</For>
               </SortableProvider>
+              <Show when={props.renderRailItem}>{(render) => render()()}</Show>
               <Tooltip
                 placement={placement()}
                 value={
@@ -109,7 +111,7 @@ export const SidebarContent = (props: {
             />
           </Tooltip>
         </div>
-      </div>
+      </nav>
 
       <div
         ref={(el) => {

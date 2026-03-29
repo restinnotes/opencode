@@ -5,6 +5,7 @@ import { Icon } from "@opencode-ai/ui/icon"
 import { IconButton } from "@opencode-ai/ui/icon-button"
 import { MessageNav } from "@opencode-ai/ui/message-nav"
 import { Spinner } from "@opencode-ai/ui/spinner"
+import { showToast } from "@opencode-ai/ui/toast"
 import { Tooltip } from "@opencode-ai/ui/tooltip"
 import { base64Encode } from "@opencode-ai/util/encode"
 import { getFilename } from "@opencode-ai/util/path"
@@ -81,7 +82,7 @@ export type SessionItemProps = {
   setHoverSession: (id: string | undefined) => void
   clearHoverProjectSoon: () => void
   prefetchSession: (session: Session, priority?: "high" | "low") => void
-  archiveSession: (session: Session) => Promise<void>
+  archiveSession: (session: Session) => Promise<boolean>
 }
 
 const SessionRow = (props: {
@@ -360,15 +361,21 @@ export const SessionItem = (props: SessionItemProps): JSX.Element => {
             "group-focus-within/session:w-6 group-focus-within/session:opacity-100 group-focus-within/session:pointer-events-auto": true,
           }}
         >
-          <Tooltip value={language.t("common.archive")} placement="top">
+          <Tooltip value={props.session.time?.archived ? language.t("common.restore") : language.t("common.archive")} placement="top">
             <IconButton
               icon="archive"
               variant="ghost"
               class="size-6 rounded-md"
-              aria-label={language.t("common.archive")}
+              aria-label={props.session.time?.archived ? language.t("common.restore") : language.t("common.archive")}
               onClick={(event) => {
                 event.preventDefault()
                 event.stopPropagation()
+                if (props.session.time?.archived) {
+                  showToast({
+                    title: "[debug] restore click",
+                    description: `clicked restore for session ${props.session.id}`,
+                  })
+                }
                 void props.archiveSession(props.session)
               }}
             />
